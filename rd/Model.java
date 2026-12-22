@@ -7,6 +7,7 @@
 
 import java.util.*;
 import java.io.*;
+import java.nio.file.*;
 import java.awt.image.BufferedImage;
 import javax.imageio.*;
 
@@ -15,147 +16,235 @@ public class Model {
 	//===== GLOBALS ===========================================================
 	
 	public static Random random = new Random();	
-		
-	// Experiment parameters
-	public static final int SAMPLES = 100;
-	public static final int INTERACTIONS = 500000;
-
-	// Opinion Dynamics parameters
-	public static int N;
-	public static final boolean WITH_RD = true;
 	
+	// Fixed parameters
 	public static final double E_OP_BOUND = 0.8;
 	public static final double E_U = 0.1;
-	public static double NE_U;
-	public static boolean NE_U_RANDOMISED = true;
-	public static final int NE_U_STEPS = 25;
 	public static final double NE_U_MIN = 0.2;
 	public static final double NE_U_MAX = 2.0;
+	public static final double MIU_MAX = 0.8;
+	public static final int MIU_STEPS = 16;
+	
+	// Settings, given on the command line as NAME=value. See configure() for 
+	// the defaults.
+	public static long SEED;
+	public static int SAMPLES;
+	public static int INTERACTIONS;
+	
+	// Opinion Dynamics settings
+	public static int N;
+	public static boolean WITH_RD;
 	public static double PE;
-	public static final int PE_STEPS = 15;
-	public static final double PE_MAX = 0.3;
-	
+	public static double NE_U;
+	public static boolean NE_U_RANDOMISED;
 	public static double LAMBDA;
-	public static double LAMBDA_STEPS = 5;
+	public static double [] MIU_RA_VALUES;
+	public static double [] MIU_RD_VALUES;
 	
-	public static double MIU_RA;
-	public static final int MIU_RA_STEPS = 16;
-	public static double MIU_RD;
-	public static final int MIU_RD_STEPS = 16;
-	
-	// Clustering parameters
+	// Clustering settings
 	public static int M;
 	public static double MIU_KE; 
-	public static final int MIU_KE_STEPS = 4;
+	
+	// Values currently being simulated
+	public static double MIU_RA;
+	public static double MIU_RD;
 
 	//===== MAIN ==============================================================
 	
 	public static void main (String [] args) {
 	
-		List agentList;
+		try {
+			configure(args);
+			run();
+		} catch (IllegalArgumentException e) {
+			System.err.println("Error: " + e.getMessage());
+			System.exit(1);
+		} catch (IOException e) {
+			System.err.println("Error: could not save the results: " + e);
+			System.exit(1);
+		}
 		
-		double [][] yv = new double[MIU_RA_STEPS][MIU_RD_STEPS];
-		double [][] ys = new double[MIU_RA_STEPS][MIU_RD_STEPS];
+	} // main
+	
+	// Simulates every MIU_RA and MIU_RD pair, saving after each one.
+	public static void run () throws IOException {
+	
+		double [][] yv = new double[MIU_RA_VALUES.length][MIU_RD_VALUES.length];
+		double [][] ys = new double[MIU_RA_VALUES.length][MIU_RD_VALUES.length];
+		// Pairs that haven't been simulated yet are saved as NaN.
+		for (int i = 0; i < yv.length; i++) {
+			Arrays.fill(yv[i], Double.NaN);
+			Arrays.fill(ys[i], Double.NaN);
+		}
+		
+		String name = describeSettings();
+		System.out.println(name);
+		// Save straight away, to find any problem before the long wait.
+		saveResults(name, yv, ys);
 		
 		double [] y = new double[SAMPLES];
 		
-		Agent a1, a2;		
+		for (int miu_ra = 0; miu_ra < MIU_RA_VALUES.length; miu_ra++) {
+			MIU_RA = MIU_RA_VALUES[miu_ra];
+			for (int miu_rd = 0; miu_rd < MIU_RD_VALUES.length; miu_rd++) {
+				MIU_RD = MIU_RD_VALUES[miu_rd];
+				System.out.println("MIU_RA: " + label(MIU_RA) + " MIU_RD: " + label(MIU_RD));
+				
+				for (int sample = 0; sample < SAMPLES; sample++)
+					y[sample] = calculateY(simulate());
+				
+				// Mean and (population) standard deviation.
+				double yCounter = 0.0;
+				for (int i = 0; i < y.length; i++)
+					yCounter += y[i];
+				yv[miu_ra][miu_rd] = yCounter / (double)y.length;
+				yCounter = 0.0;
+				for (int i = 0; i < y.length; i++)
+					yCounter += (y[i] - yv[miu_ra][miu_rd]) * (y[i] - yv[miu_ra][miu_rd]);
+				ys[miu_ra][miu_rd] = Math.sqrt(yCounter / (double)y.length);
+				
+				saveResults(name, yv, ys);
+			}
+		}
+		
+	} // run
 	
-		// ----- Parameter and loop setup -----
-		
-		N = 200;
-		// for (N = 200; N <= 1000; N = N + 200) {
-		// System.out.println("N: " + N);
-		
-		// MIU_KE = 0.5;
-		// for (int miu_ke = 0; miu_ke <= MIU_KE_STEPS; miu_ke++) {
-		// MIU_KE = (1.0 / (double)MIU_KE_STEPS) * (double)miu_ke;
-		// System.out.println(" MIU_KE: " + MIU_KE);
-		
-		M = N;
-		// M = 2;
-		// for (M = 2; M <= 10; M++) {
-		// System.out.println("  M: " + M);
-		
-		// PE = 0.0;
-		// for (int pe = 0; pe < PE_STEPS; pe++) {
-		// PE = (PE_MAX / (double)PE_STEPS) * (double)pe; 
-		// System.out.println("   PE: " + PE);
-		
-		// NE_U = 1.0;
-		// for (int u = 0; u < NE_U_STEPS; u++) {
-		// NE_U = (NE_U_MAX / (double)NE_U_STEPS) * (double)u;
-		// System.out.println("    U: " + NE_U);
-		
-		LAMBDA = 0.4;
-		//for (int lambda = 0; lambda <= LAMBDA_STEPS; lambda++) {
-		//LAMBDA = (1.0 / (double)LAMBDA_STEPS) * (double)lambda;
-		//System.out.println("     LAMBDA: " + LAMBDA);		
-		
-		// MIU_RA = 0.5;
-		for (int miu_ra = 0; miu_ra < MIU_RA_STEPS; miu_ra++) {
-		MIU_RA = (0.8 / (double)MIU_RA_STEPS) * (double)miu_ra;
-		System.out.println("      MIU_RA: " + MIU_RA);
-		// MIU_RD = MIU_RA;
-		// MIU_RD = 0.7;
-		for (int miu_rd = 0; miu_rd < MIU_RD_STEPS; miu_rd++) {
-		MIU_RD = (0.8 / (double)MIU_RD_STEPS) * (double)miu_rd;		
-		System.out.println("       MIU_RD: " + MIU_RD);
-
-		
-		for (int sample = 0; sample < SAMPLES; sample++) {
-		
-		// ----- Initialise	-----
+	// Runs one simulation with the current settings, and returns its agents.
+	public static List<Agent> simulate () {
+	
 		Agent [] a = new Agent[N];
 		for (int i = 0; i < a.length; i++)
 			a[i] = new Agent(i, 0.0, 0.0);
-		List clusteredList = cluster(a, M);		
-		agentList = setOpinions(clusteredList);
-		
-		// ----- Interact -----
+		List<Agent> agentList = setOpinions(cluster(a, M));
 		
 		for (int interaction = 0; interaction < INTERACTIONS; interaction++) {
 			// Pick a random agent and random neighbour.
-			a1 = (Agent)agentList.get(random.nextInt(N));
-			a2 = a1.getNeighbour(random.nextInt(a1.getNumberOfNeighbours()));
+			Agent a1 = agentList.get(random.nextInt(N));
+			Agent a2 = a1.getNeighbour(random.nextInt(a1.getNumberOfNeighbours()));
 			interact(a1, a2);
 		}
+		return agentList;
 		
-		y[sample] = calculateY(agentList);
+	} // simulate
+	
+	private static void saveResults (String name, double [][] yv, double [][] ys) throws IOException {
+		outputAreaGraph(name + " yv.txt", MIU_RD_VALUES, MIU_RA_VALUES, yv);
+		outputAreaGraph(name + " ys.txt", MIU_RD_VALUES, MIU_RA_VALUES, ys);
+	} // saveResults
+	
+	//===== SETTINGS ==========================================================
+	
+	// Resets every setting to its default, then applies any NAME=value given.
+	public static void configure (String [] args) {
+	
+		SEED = new Random().nextLong();
+		SAMPLES = 100;
+		INTERACTIONS = 500000;
+		N = 200;
+		WITH_RD = true;
+		PE = 0.0; // No initial extremists.
+		NE_U = Double.NaN; // Only used when not randomised.
+		NE_U_RANDOMISED = true;
+		LAMBDA = 0.4;
+		MIU_RA_VALUES = miuSweep();
+		MIU_RD_VALUES = miuSweep();
+		MIU_KE = 0.0;
+		boolean mGiven = false, miuRDGiven = false;
 		
-		} // SAMPLES loop
+		for (int i = 0; i < args.length; i++) {
+			int equals = args[i].indexOf('=');
+			if (equals < 0)
+				throw new IllegalArgumentException("settings look like NAME=value, but got: " + args[i]);
+			String name = args[i].substring(0, equals);
+			String value = args[i].substring(equals + 1);
+			try {
+				switch (name) {
+					case "SEED": SEED = Long.parseLong(value); break;
+					case "SAMPLES": SAMPLES = Integer.parseInt(value); break;
+					case "INTERACTIONS": INTERACTIONS = Integer.parseInt(value); break;
+					case "N": N = Integer.parseInt(value); break;
+					case "M": M = Integer.parseInt(value); mGiven = true; break;
+					case "PE": PE = Double.parseDouble(value); break;
+					case "NE_U": 
+						NE_U_RANDOMISED = value.equals("random");
+						NE_U = NE_U_RANDOMISED ? Double.NaN : Double.parseDouble(value);
+						break;
+					case "LAMBDA": LAMBDA = Double.parseDouble(value); break;
+					case "MIU_KE": MIU_KE = Double.parseDouble(value); break;
+					case "MIU_RA": MIU_RA_VALUES = new double [] { Double.parseDouble(value) }; break;
+					case "MIU_RD": MIU_RD_VALUES = new double [] { Double.parseDouble(value) }; miuRDGiven = true; break;
+					case "WITH_RD": 
+						if (!value.equals("true") && !value.equals("false"))
+							throw new IllegalArgumentException("WITH_RD must be true or false.");
+						WITH_RD = value.equals("true"); 
+						break;
+					default: throw new IllegalArgumentException("unknown setting: " + name);
+				}
+			} catch (NumberFormatException e) {
+				throw new IllegalArgumentException(name + " has an invalid value: " + value);
+			}
+		}
 		
-		// ----- Data -----
-
-		double yCounter = 0.0;
-		for (int i = 0; i < y.length; i++)
-			yCounter += y[i];
-		yv[miu_ra][miu_rd] = yCounter / (double)y.length;
-		yCounter = 0.0;
-		for (int i = 0; i < y.length; i++)
-			yCounter += (y[i] - yv[miu_ra][miu_rd]) * (y[i] - yv[miu_ra][miu_rd]);
-		ys[miu_ra][miu_rd] = Math.sqrt(yCounter / (double)y.length);
-
-		} // MIU_RD loop
-		} // MIU_RA loop	
-		outputAreaGraph(((Double)LAMBDA).toString() + " yv.txt", yv);
-		outputAreaGraph(((Double)LAMBDA).toString() + " ys.txt", ys);
-		// } // LAMBDA loop
-		// } // U loop
-		// } // PE loop
-		// } // M loop
-		// } // MIU_KE loop
-		// } // N loop
+		if (!mGiven)
+			M = N; // Everyone is connected to everyone.
+		if (!WITH_RD) {
+			if (miuRDGiven)
+				throw new IllegalArgumentException("MIU_RD has no effect when WITH_RD=false.");
+			MIU_RD_VALUES = new double [] { 0.0 };
+		}
 		
-		// ----- Output -----
+		checkRange("SAMPLES", SAMPLES, 1, Integer.MAX_VALUE);
+		checkRange("INTERACTIONS", INTERACTIONS, 0, Integer.MAX_VALUE);
+		checkRange("N", N, 2, Integer.MAX_VALUE);
+		checkRange("M", M, 2, N);
+		checkRange("PE", PE, 0.0, 1.0);
+		if (numberOfExtremists() >= N)
+			throw new IllegalArgumentException("PE must leave at least one agent who isn't an extremist.");
+		if (!NE_U_RANDOMISED)
+			checkRange("NE_U", NE_U, Agent.UNCERTAINTY_MIN, Agent.UNCERTAINTY_MAX);
+		checkRange("LAMBDA", LAMBDA, 0.0, 1.0);
+		checkRange("MIU_KE", MIU_KE, 0.0, 1.0);
+		for (double miu : MIU_RA_VALUES)
+			checkRange("MIU_RA", miu, 0.0, 1.0);
+		for (double miu : MIU_RD_VALUES)
+			checkRange("MIU_RD", miu, 0.0, 1.0);
 		
-	} // main
+		random = new Random(SEED);
+		
+	} // configure
+	
+	// Written this way round so that NaN is refused too.
+	private static void checkRange (String name, double value, double min, double max) {
+		if (!(value >= min && value <= max))
+			throw new IllegalArgumentException(name + " must be between " + min + " and " + max + ", but got: " + value);
+	} // checkRange
+	
+	// 0.0 to MIU_MAX inclusive.
+	private static double [] miuSweep () {
+		double [] values = new double[MIU_STEPS + 1];
+		for (int i = 0; i < values.length; i++)
+			values[i] = (MIU_MAX / (double)MIU_STEPS) * (double)i;
+		return values;
+	} // miuSweep
+	
+	// Every setting, used to name the results so that different runs can't 
+	// overwrite each other.
+	public static String describeSettings () {
+		String s = "N=" + N + " M=" + M + " MIU_KE=" + MIU_KE + " PE=" + PE;
+		s += " NE_U=" + (NE_U_RANDOMISED ? "random" : String.valueOf(NE_U));
+		s += " WITH_RD=" + WITH_RD + " LAMBDA=" + LAMBDA;
+		if (MIU_RA_VALUES.length == 1)
+			s += " MIU_RA=" + MIU_RA_VALUES[0];
+		if (WITH_RD && MIU_RD_VALUES.length == 1)
+			s += " MIU_RD=" + MIU_RD_VALUES[0];
+		return s + " SAMPLES=" + SAMPLES + " INTERACTIONS=" + INTERACTIONS + " SEED=" + SEED;
+	} // describeSettings
 	
 	//===== CLUSTERING ========================================================
 	
 	// Takes an array of agents, and returns them as a list with neighbours 
 	// defined by the clustering parameters.
-	public static List cluster (Agent [] a, int m) {
+	public static List<Agent> cluster (Agent [] a, int m) {
 	
 		// Generate completely connected graph of size m.
 		for (int i = 0; i < m; i++)
@@ -167,6 +256,7 @@ public class Model {
 		for (int i = m; i < a.length; i++) {
 			// Stage 1.
 			for (int j = 0; j < m; j++) {
+				boolean linked = false;
 				if (MIU_KE < random.nextDouble()) {
 					// Find jth active node.
 					int k, counter = 0;
@@ -177,11 +267,15 @@ public class Model {
 							else
 								counter++;
 					}					
-					if (a[k].isActive()) {
+					if (!a[i].hasNeighbour(a[k])) {
 						a[k].addNeighbour(a[i]);
 						a[i].addNeighbour(a[k]);
+						linked = true;
 					}
-				} else {
+				}
+				// Otherwise (or if already linked to that active node), pick a
+				// new neighbour with probability proportional to its degree.
+				if (!linked) {
 					int counter = 0;
 					for (int k = 0; k < i; k++) 
 						counter += a[k].getNumberOfNeighbours();
@@ -189,7 +283,7 @@ public class Model {
 					counter = 0;
 					for (int k = 0; k < i; k++)
 						for (int l = 0; l < a[k].getNumberOfNeighbours(); l++) {
-							neighbours[counter] = ((Agent)a[k].getNeighbour(l)).getID();
+							neighbours[counter] = a[k].getNeighbour(l).getID();
 							counter++;
 						}
 					int target;
@@ -197,10 +291,10 @@ public class Model {
 					do {
 						valid = true;
 						target = neighbours[random.nextInt(neighbours.length)];
-						if (target == i) // Empty neighbours are stored as -1.
+						if (target == i) // Can't be its own neighbour.
 							valid = false;
 						for (int k = 0; k < a[i].getNumberOfNeighbours(); k++)
-							if (target == ((Agent)a[i].getNeighbour(k)).getID())
+							if (target == a[i].getNeighbour(k).getID())
 								valid = false;
 					} while(!valid);
 					
@@ -229,8 +323,8 @@ public class Model {
 			}
 		}
 		
-		// Now that the agents are sorted, put them into a list and return.
-		List l = new ArrayList();
+		// Put the agents into a list and return.
+		List<Agent> l = new ArrayList<Agent>();
 		for (int i = 0; i < a.length; i++)
 			l.add(a[i]);
 		return l;
@@ -240,14 +334,14 @@ public class Model {
 	//===== SEEDING ===========================================================
 	
 	// Takes list of clustered agents, and returns them as a list with random 
-	// opinions and fixed uncertainties.
-	public static List setOpinions (List a) {
+	// opinions, and either random or fixed (NE_U) uncertainties.
+	public static List<Agent> setOpinions (List<Agent> a) {
 		
-		double r = 0.0; // Fixed NE_U value.
+		double r = 0.0;
 		// Set agents as moderate.
 		for (int i = 0; i < a.size(); i++) {
 			r = (random.nextDouble() * (E_OP_BOUND * 2)) - E_OP_BOUND;
-			((Agent)a.get(i)).setInitialOpinion(r);
+			a.get(i).setInitialOpinion(r);
 			if (NE_U_RANDOMISED) {
 				r = (random.nextDouble() * (NE_U_MAX - NE_U_MIN)) + NE_U_MIN;
 				r += random.nextDouble();
@@ -256,10 +350,14 @@ public class Model {
 			} else {
 				r = NE_U;
 			}
-			((Agent)a.get(i)).setInitialUncertainty(r);
+			a.get(i).setInitialUncertainty(r);
 		}
-		// Adjust a proportion of agents to be extremist.
-		int exAgents = (int) ((double)N * PE);
+		// Adjust a proportion of agents to be extremist. They are picked at 
+		// random from all agents.
+		int exAgents = numberOfExtremists();
+		List<Agent> shuffled = new ArrayList<Agent>(a);
+		if (exAgents > 0)
+			Collections.shuffle(shuffled, random);
 		for (int i = 0; i < exAgents; i++) {
 			do {
 				r = random.nextDouble();
@@ -267,11 +365,17 @@ public class Model {
 			if (0 == i % 2) {
 				r *= -1; // Split the extremists as both +1 and -1.
 			}
-			((Agent)a.get(i)).makeExtremist(r);
+			shuffled.get(i).makeExtremist(r);
 		}
 		
 		return a;
 	} // setOpinions
+	
+	// Rounds down. The small addition allows for floating point rounding, as 
+	// 0.29 * 100 is stored as 28.999...
+	public static int numberOfExtremists () {
+		return (int) (((double)N * PE) + 1e-9);
+	} // numberOfExtremists
 	
 	//===== INTERACTION =======================================================
 	
@@ -302,7 +406,8 @@ public class Model {
 				Ai.setOpinion( Xi - (MIU_RD * RDji * (Xj - Xi)) );
 				Ai.setUncertainty( Ui + (MIU_RD * RDji * (Uj - Ui)) );
 			} else { 
-				Ai.setOpinion(Xi); // For opinion history.
+				Ai.setOpinion(Xi); // For history.
+				Ai.setUncertainty(Ui);
 			}
 		}
 		if (H > Ui) {
@@ -313,7 +418,8 @@ public class Model {
 				Aj.setOpinion( Xj - (MIU_RD * RDij * (Xi - Xj)) );
 				Aj.setUncertainty( Uj + (MIU_RD * RDij * (Ui - Uj)) );
 			} else { 
-				Aj.setOpinion(Xj); // For opinion history.
+				Aj.setOpinion(Xj); // For history.
+				Aj.setUncertainty(Uj);
 			}
 		}
 		
@@ -322,16 +428,16 @@ public class Model {
 	//===== TOOLS =============================================================
 
 	// Calculates the y-value from a give agent list.
-	public static double calculateY (List a) {
+	public static double calculateY (List<Agent> a) {
 	
 		int newPosEx = 0;
 		int newNegEx = 0;
 		int numberOfExtremists = 0;
 		for (int i = 0; i < a.size(); i++) {
-			if ( !((Agent)a.get(i)).wasInitExtreme() ) { // Don't count original extremists.
-				if ( ((Agent)a.get(i)).getOpinion() > E_OP_BOUND)
+			if ( !a.get(i).wasInitExtreme() ) { // Don't count original extremists.
+				if ( a.get(i).getOpinion() > E_OP_BOUND)
 					newPosEx++;
-				if ( ((Agent)a.get(i)).getOpinion() < -E_OP_BOUND)
+				if ( a.get(i).getOpinion() < -E_OP_BOUND)
 					newNegEx++;
 			} else {
 				numberOfExtremists++;
@@ -348,19 +454,17 @@ public class Model {
 
 	// Iterates through each agent and prints their history.  For assessing 
 	// individual runs.
-	public static void outputTrajectories (List l) {
+	public static void outputTrajectories (String s, List<Agent> l) throws IOException {
 	
-		try {
-			FileWriter f = new FileWriter("results traj.txt", true);
-			BufferedWriter b = new BufferedWriter(f);
+		try (BufferedWriter b = new BufferedWriter(new FileWriter(s))) {
 
 			int maxLength = -1;
 			for (int i = 0; i < l.size(); i++)
-				if (((Agent)l.get(i)).getNumberOfOpinions() > maxLength)
-					maxLength = ((Agent)l.get(i)).getNumberOfOpinions();
+				if (l.get(i).getNumberOfOpinions() > maxLength)
+					maxLength = l.get(i).getNumberOfOpinions();
 			Agent a;
 			for (int i = 0; i < l.size(); i++) {
-				a = (Agent)l.get(i);
+				a = l.get(i);
 				b.write("Agent " + (a.getID()) + "\t");
 				for (int j = 0; j < a.getNumberOfOpinions(); j++)
 					b.write(a.getOpinion(j) + "\t");
@@ -369,63 +473,59 @@ public class Model {
 					b.write(a.getOpinion() + "\t");
 				b.newLine();
 			}
-			
-			b.close();
-			
-		} catch (IOException e) {}
+		}
 		
 	} // outputTrajectories
 
-	public static void outputDeffuantTrajectories (List l) {
+	// Draws each agent's history to PNG file s, coloured by uncertainty.
+	public static void outputDeffuantTrajectories (String s, List<Agent> l) throws IOException {
 
-		try {
-			int width = -1;
-			for (int i = 0; i < l.size(); i++)
-				if (((Agent)l.get(i)).getNumberOfOpinions() > width)
-					width = ((Agent)l.get(i)).getNumberOfOpinions();
-					
-			int updates[][] = new int[201][width];
-			for(int i = 0; i < updates.length; i++)
-				for(int j = 0; j < updates[i].length; j++)
-					updates[i][j] = 0;
-			BufferedImage graph = new BufferedImage(width, 201, BufferedImage.TYPE_INT_RGB);
-			for (int y = 0; y < 201; y++)
-				for (int x = 0; x < width; x++)
-					graph.setRGB(x, y, generateColour(255,255,255));
-			Agent a;
-			double op, u;
-			op = 0.0;
-			u = 0.0;
-			for (int i = 0; i < l.size(); i++) {
-				a = (Agent)l.get(i);
-				int currentY = 0;
-				int prevY = convertOpToY(a.getOpinion(0));
-				double uncertainty = 0;
-				for (int j = 0; j < width; j++) {
-					if (j < a.getNumberOfOpinions()) {
-						currentY = convertOpToY(a.getOpinion(j));
-						uncertainty = a.getUncertainty(j);
-					}
-						
-					if (prevY < currentY) {;
-						do {
-							prevY++;
-							graph = updateRGB(graph, j, prevY, uncertainty);
-						} while (prevY < currentY - 1);
-					}
-					if (prevY > currentY) {
-						do {
-							prevY--;
-							graph = updateRGB(graph, j, prevY, uncertainty);
-						} while (prevY > currentY + 1);
-					}
-					graph = updateRGB(graph, j, currentY, uncertainty);
-					prevY = currentY;
+		int width = -1;
+		for (int i = 0; i < l.size(); i++)
+			if (l.get(i).getNumberOfOpinions() > width)
+				width = l.get(i).getNumberOfOpinions();
+				
+		int updates[][] = new int[201][width];
+		for(int i = 0; i < updates.length; i++)
+			for(int j = 0; j < updates[i].length; j++)
+				updates[i][j] = 0;
+		BufferedImage graph = new BufferedImage(width, 201, BufferedImage.TYPE_INT_RGB);
+		for (int y = 0; y < 201; y++)
+			for (int x = 0; x < width; x++)
+				graph.setRGB(x, y, generateColour(255,255,255));
+		Agent a;
+		double op, u;
+		op = 0.0;
+		u = 0.0;
+		for (int i = 0; i < l.size(); i++) {
+			a = l.get(i);
+			int currentY = 0;
+			int prevY = convertOpToY(a.getOpinion(0));
+			double uncertainty = 0;
+			for (int j = 0; j < width; j++) {
+				if (j < a.getNumberOfOpinions()) {
+					currentY = convertOpToY(a.getOpinion(j));
+					uncertainty = a.getUncertainty(j);
 				}
-			}				
-			File f = new File("graph.png");
-			ImageIO.write(graph, "PNG", f);
-		} catch (Exception e) {}
+					
+				if (prevY < currentY) {
+					do {
+						prevY++;
+						graph = updateRGB(graph, j, prevY, uncertainty);
+					} while (prevY < currentY - 1);
+				}
+				if (prevY > currentY) {
+					do {
+						prevY--;
+						graph = updateRGB(graph, j, prevY, uncertainty);
+					} while (prevY > currentY + 1);
+				}
+				graph = updateRGB(graph, j, currentY, uncertainty);
+				prevY = currentY;
+			}
+		}				
+		if (!ImageIO.write(graph, "PNG", new File(s)))
+			throw new IOException("Could not write " + s);
 		
 	} // outputDeffuantTrajectories
 	public static int generateColour(int r, int g, int b) {
@@ -458,80 +558,49 @@ public class Model {
 			if (u > uncertaintyMax - uncertaintyEdge) {
 				r = 0;
 			} else {
-				r = (int)(((u - uncertaintyHalf) / (uncertaintyHalf - uncertaintyEdge)) * -modifier);
+				r = 255 - (int)(((u - uncertaintyHalf) / (uncertaintyHalf - uncertaintyEdge)) * modifier);
 			}
 		}
 		bi.setRGB(x, y, generateColour(r,g,0));
 		return bi;
 	} // updateRGB
 	
-	// Outputs given y-values values to file s. Must be rectangular data.
-	public static void outputAreaGraph(String s, String [] xAxis, String [] yAxis, double y[][]) {
+	// Outputs given y-values to file s, with labelled rows and columns:
+	//
+	// yAxis \ xAxis	xAxis[0]	xAxis[1]	...
+	// yAxis[0]			x			x
+	// yAxis[1]			x			x
+	//
+	// The data goes to a temporary file first, so a crash part way through can't
+	// damage results that have already been saved.
+	public static void outputAreaGraph(String s, double [] xAxis, double [] yAxis, double y[][]) throws IOException {
 	
-		try {
-			FileWriter f = new FileWriter(s);
-			BufferedWriter b = new BufferedWriter(f);
-			
-			if (yAxis.length != y.length || yAxis.length == 0 || y.length == 0)
-				System.out.println("outputAreaGraph is broken (2).");
-			for (int i = 0; i < yAxis.length; i++)
-				if (xAxis.length != y[i].length || xAxis.length == 0 || y[i].length == 0)
-					System.out.println("outputAreaGraph is broken (1).");
-				
-			/*
-			// Format and output data.
-			// yAxis \ xAxis xAxis[0] xAxis[1] xAxis[2] ...
-			// yAxis[0]			 x   	x		x
-			// yAxis[1]			 x    	x   	x
-			// yAxis[2]			 x    	x    	x
-			// ...			
-			*/				
+		if (yAxis.length != y.length)
+			throw new IllegalArgumentException("outputAreaGraph: row labels don't match the data.");
+		for (int i = 0; i < y.length; i++)
+			if (xAxis.length != y[i].length)
+				throw new IllegalArgumentException("outputAreaGraph: column labels don't match the data.");
+		
+		File temporary = new File(s + ".tmp");
+		try (BufferedWriter b = new BufferedWriter(new FileWriter(temporary))) {
+			b.write("MIU_RA \\ MIU_RD");
 			for (int i = 0; i < xAxis.length; i++)
-				b.write("\t" + xAxis[i]);
+				b.write("\t" + label(xAxis[i]));
+			b.newLine();
 			for (int i = 0; i < yAxis.length; i++) {
-				b.newLine();
-				b.write(yAxis[i]);
-				for (int j = 0; j < y[i].length; j++) {
-					b.write("\t" + ((Double)y[i][j]).toString());
-				}
-			}
-			b.close();
-			
-		} catch (IOException e) {}
-		
-	} // outputAreaGraph
-
-	// Outputs given y-values values to file s.
-	public static void outputAreaGraph(String s, double y[][]) {
-	
-		try {
-			FileWriter f = new FileWriter(s);
-			BufferedWriter b = new BufferedWriter(f);
-							
-			for (int i = 0; i < y.length; i++) {
-				for (int j = 0; j < y[i].length; j++) {
-					b.write(((Double)y[i][j]).toString() + "\t");
-				}
+				b.write(label(yAxis[i]));
+				for (int j = 0; j < y[i].length; j++)
+					b.write("\t" + y[i][j]);
 				b.newLine();
 			}
-			b.close();
-			
-		} catch (IOException e) {}
+		}
+		Files.move(temporary.toPath(), new File(s).toPath(), StandardCopyOption.REPLACE_EXISTING);
 		
 	} // outputAreaGraph
 	
-	// Outputs given y-values to a given file name.
-	public static void outputString (String s, String toOutput) {
-	
-		try {
-			FileWriter f = new FileWriter(s);
-			BufferedWriter b = new BufferedWriter(f);
-			
-			b.write(toOutput);
-			b.close();
-			
-		} catch (IOException e) {}
-		
-	} // outputString
+	// Tidies floating point noise, e.g. 0.15000000000000002 becomes 0.15.
+	public static String label(double d) {
+		return String.valueOf(Math.round(d * 1e10) / 1e10);
+	} // label
 	
 } // Model

@@ -15,14 +15,15 @@ public class Agent {
 	public static final double UNCERTAINTY_MIN = 0.001;
 	public static final double UNCERTAINTY_MAX = 2.0;
 
-	private List opinion, uncertainty, neighbour;
+	private List<Double> opinion, uncertainty;
+	private List<Agent> neighbour;
 	private int id;
 	private boolean active, initExtreme;
 
 	public Agent(int i, double o, double u) {
-		this.opinion = new ArrayList();
-		this.uncertainty = new ArrayList();
-		this.neighbour = new ArrayList();
+		this.opinion = new ArrayList<Double>();
+		this.uncertainty = new ArrayList<Double>();
+		this.neighbour = new ArrayList<Agent>();
 		this.setOpinion(o);
 		this.setUncertainty(u);
 		this.setID(i);
@@ -35,7 +36,7 @@ public class Agent {
 			// System.out.println("Error: Agent.java - getUncertainty(): uncertainty.size() < 1");
 			return 0.0;
 		} else {
-			return ((Double)this.uncertainty.get(this.uncertainty.size()-1)).doubleValue(); 
+			return this.uncertainty.get(this.uncertainty.size()-1); 
 		}
 	} // getUncertainty
 	public double getUncertainty(int i) { 
@@ -47,7 +48,7 @@ public class Agent {
 				// System.out.println("Error: Agent.java - getUncertainty(int i): uncertainty.size() <= i");
 				return 0.0;
 			} else { 
-				return ((Double)this.uncertainty.get(i)).doubleValue(); 
+				return this.uncertainty.get(i); 
 			}
 		}
 	} // getUncertainty
@@ -75,7 +76,7 @@ public class Agent {
 			// System.out.println("Error: Agent.java - getOpinion(): opinion.size() < 1");
 			return 0.0;
 		} else {
-			return ((Double)this.opinion.get(this.opinion.size()-1)).doubleValue(); 
+			return this.opinion.get(this.opinion.size()-1); 
 		}
 	} // getOpinion
 	public double getOpinion(int i) { 
@@ -87,7 +88,7 @@ public class Agent {
 				// System.out.println("Error: Agent.java - getOpinion(int i): opinion.size() <= i");
 				return 0.0;
 			} else { 
-				return ((Double)this.opinion.get(i)).doubleValue(); 
+				return this.opinion.get(i); 
 			}
 		}
 	} // getOpinion
@@ -110,12 +111,12 @@ public class Agent {
 		this.opinion.set(0, u); 
 	} // setInitialOpinion	
 	
-	public Agent getNeighbour(int i) { return (Agent)this.neighbour.get(i); }
+	public Agent getNeighbour(int i) { return this.neighbour.get(i); }
 	public void addNeighbour(Agent a) { this.neighbour.add(a); }
 	public int getNumberOfNeighbours() { return this.neighbour.size(); } 
 	public boolean hasNeighbour(Agent a) {
 		for (int i = 0; i < this.neighbour.size(); i++) 
-			if (((Agent)this.neighbour.get(i)).getID() == a.getID())
+			if (this.neighbour.get(i).getID() == a.getID())
 				return true;
 		return false;
 	}
@@ -127,8 +128,8 @@ public class Agent {
 	public void setActive(boolean b) { this.active = b; }
 
 	public void makeExtremist(double i) {
-		this.opinion = new ArrayList();
-		this.uncertainty = new ArrayList();
+		this.opinion = new ArrayList<Double>();
+		this.uncertainty = new ArrayList<Double>();
 		this.setOpinion(i);
 		this.setUncertainty(Model.E_U);
 		this.setInitExtreme(true);
